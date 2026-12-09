@@ -41,6 +41,7 @@ use xcore::settings::Settings;
 
 /// The XML contract, bare or bound to a schema.
 #[cfg(feature = "default")]
+#[derive(Debug)]
 pub struct XmlSchema {
     descriptor: ContractDescriptor,
     schema: Option<Schema>,
@@ -52,7 +53,7 @@ impl XmlSchema {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            descriptor: descriptor("xml-schema"),
+            descriptor: descriptor("xml-schema".to_string()),
             schema: None,
         }
     }
@@ -64,9 +65,9 @@ impl XmlSchema {
     /// subset [`schema`] documents.
     pub fn with_schema(text: &str) -> Result<Self, ContractError> {
         let schema = Schema::parse(text)?;
-        let name = schema.target_namespace().unwrap_or("bound").to_string();
+        let name = schema.target_namespace().unwrap_or("bound");
         Ok(Self {
-            descriptor: descriptor(&format!("xml-schema:{name}")),
+            descriptor: descriptor(format!("xml-schema:{name}")),
             schema: Some(schema),
         })
     }
@@ -86,9 +87,9 @@ impl Default for XmlSchema {
 }
 
 #[cfg(feature = "default")]
-fn descriptor(id: &str) -> ContractDescriptor {
+fn descriptor(id: String) -> ContractDescriptor {
     ContractDescriptor {
-        id: ContractId(id.to_string()),
+        id: ContractId(id),
         version: "1".to_string(),
         representation: "application/xml".to_string(),
     }
@@ -101,15 +102,10 @@ impl Contract for XmlSchema {
     }
 
     fn identify(&self, stream: &Stream) -> Result<bool, ContractError> {
-        if stream.media_type().is_some_and(is_xml_media_type) {
+        if stream.media_type().is_some_and(contract::media::is_xml) {
             return Ok(true);
         }
-        let first = stream
-            .load()?
-            .iter()
-            .copied()
-            .find(|byte| !byte.is_ascii_whitespace());
-        Ok(first == Some(b'<'))
+        Ok(stream.load()?.trim_ascii_start().starts_with(b"<"))
     }
 
     /// Bare, the Stream is held well-formed a piece at a time and nothing
@@ -122,7 +118,7 @@ impl Contract for XmlSchema {
         };
         let text = match contract::text(stream)? {
             Ok(text) => text,
-            Err(error) => return Ok(malformed(&format!("not UTF-8 text: {error}"), None)),
+            Err(error) => return Ok(malformed(format!("not UTF-8 text: {error}"), None)),
         };
         let document = match Document::parse(text) {
             Ok(document) => document,
@@ -160,27 +156,20 @@ fn well_formed(stream: &Stream) -> Result<ValidationResult, ContractError> {
 #[cfg(feature = "default")]
 fn not_well_formed(refused: &Refused, line: usize, column: usize) -> ValidationResult {
     malformed(
-        &format!("not well-formed XML: {refused}"),
+        format!("not well-formed XML: {refused}"),
         Some(format!("line {line} column {column}")),
     )
 }
 
 #[cfg(feature = "default")]
-fn is_xml_media_type(media_type: &str) -> bool {
-    let essence = media_type.split(';').next().unwrap_or("").trim();
-    essence.eq_ignore_ascii_case("application/xml")
-        || essence.eq_ignore_ascii_case("text/xml")
-        || essence.ends_with("+xml")
-}
-
-#[cfg(feature = "default")]
-fn malformed(message: &str, path: Option<String>) -> ValidationResult {
+fn malformed(message: String, path: Option<String>) -> ValidationResult {
     ValidationResult::of(vec![ValidationIssue::new("malformed", message, path)])
 }
 
 /// Loads the contract a Location names: an empty reference is the bare
 /// contract, anything else is the path of a schema file.
 #[cfg(feature = "default")]
+#[derive(Debug)]
 pub struct XmlSchemaFactory;
 
 #[cfg(feature = "default")]
@@ -224,11 +213,11 @@ mod tests {
         let bare = XmlSchema::new();
         let held = bare
             .validate(&stream("<a><b/>text</a>", None))
-            .expect("validates");
+            .expect("a Stream in memory should be judged");
         assert!(held.valid);
         let broken = bare
             .validate(&stream("<a><b></a>", None))
-            .expect("validates");
+            .expect("a Stream in memory should be judged");
         assert_eq!(broken.issues[0].code, "malformed");
         assert!(
             broken.issues[0]
@@ -243,7 +232,7 @@ mod tests {
         let bare = XmlSchema::new();
         let held = bare
             .validate(&stream("<a>\n  <p:b/>\n</a>", None))
-            .expect("validates");
+            .expect("a Stream in memory should be judged");
         let issue = &held.issues[0];
         assert_eq!(issue.code, "malformed");
         assert!(
@@ -257,27 +246,31 @@ mod tests {
         let declared = "<a xmlns:p='urn:p'>\n  <p:b/>\n</a>";
         assert!(
             bare.validate(&stream(declared, None))
-                .expect("validates")
+                .expect("a Stream in memory should be judged")
                 .valid
         );
     }
 
     #[test]
     fn bound_contract_holds_a_conforming_order() {
-        let bound = XmlSchema::with_schema(ORDER).expect("a schema");
+        let bound = XmlSchema::with_schema(ORDER).expect("the order schema should bind");
         assert_eq!(bound.descriptor().id.0, "xml-schema:urn:example:order");
         let text = r#"<order xmlns="urn:example:order" currency="SEK">
   <id>A1</id><line><sku>X</sku><qty>2</qty></line><line><sku>Y</sku><qty>1</qty></line>
 </order>"#;
-        let held = bound.validate(&stream(text, None)).expect("validates");
+        let held = bound
+            .validate(&stream(text, None))
+            .expect("a Stream in memory should be judged");
         assert!(held.valid, "issues: {:?}", held.issues);
     }
 
     #[test]
     fn bound_contract_names_every_departure_with_its_path() {
-        let bound = XmlSchema::with_schema(ORDER).expect("a schema");
+        let bound = XmlSchema::with_schema(ORDER).expect("the order schema should bind");
         let text = r"<order><id>A1</id><line><sku>X</sku><qty>0</qty></line><extra/></order>";
-        let held = bound.validate(&stream(text, None)).expect("validates");
+        let held = bound
+            .validate(&stream(text, None))
+            .expect("a Stream in memory should be judged");
         assert!(!held.valid);
         let seen: Vec<(String, String)> = held
             .issues
@@ -295,17 +288,20 @@ mod tests {
         let bare = XmlSchema::new();
         assert!(
             bare.identify(&stream("x", Some("text/xml")))
-                .expect("identifies")
+                .expect("a Stream in memory should be looked at")
         );
         assert!(
             bare.identify(&stream("x", Some("application/soap+xml; charset=utf-8")))
-                .expect("identifies")
+                .expect("a Stream in memory should be looked at")
         );
-        assert!(bare.identify(&stream("  <a/>", None)).expect("identifies"));
+        assert!(
+            bare.identify(&stream("  <a/>", None))
+                .expect("a Stream in memory should be looked at")
+        );
         assert!(
             !bare
                 .identify(&stream("a,b", Some("text/csv")))
-                .expect("identifies")
+                .expect("a Stream in memory should be looked at")
         );
     }
 
@@ -313,20 +309,21 @@ mod tests {
     fn the_factory_loads_bare_and_bound() {
         let factory = XmlSchemaFactory;
         assert_eq!(factory.technology(), "xml-schema");
-        assert_eq!(
-            factory.load("").expect("bare").descriptor().id.0,
-            "xml-schema"
-        );
+        let bare = factory
+            .load("")
+            .expect("an empty reference should load the bare contract");
+        assert_eq!(bare.descriptor().id.0, "xml-schema");
         let dir = file::temporary::Folder::new("xml-schema");
         let file = dir.join("order.xsd");
-        std::fs::write(&file, ORDER).expect("write schema");
+        std::fs::write(&file, ORDER).expect("the schema should be written to the test's folder");
         let bound = factory
-            .load(file.to_str().expect("utf-8 path"))
-            .expect("bound");
+            .load(file.to_str().expect("the test's folder should be UTF-8"))
+            .expect("the schema file should bind");
         assert_eq!(bound.descriptor().id.0, "xml-schema:urn:example:order");
+        let missing = dir.join("missing.xsd");
         assert!(
             factory
-                .load(dir.join("missing.xsd").to_str().expect("path"))
+                .load(missing.to_str().expect("the test's folder should be UTF-8"))
                 .is_err()
         );
     }
@@ -343,7 +340,7 @@ mod tests {
                 &[given("reference", "/no/such/order.xsd")],
             )
             .err()
-            .expect("an unread file is refused");
+            .expect("a file that cannot be read should be refused");
         assert!(
             unread.message.contains("/no/such/order.xsd"),
             "{}",
@@ -352,7 +349,7 @@ mod tests {
         let refused = XmlSchemaFactory
             .open(Applies::Send, &[given("unheard_of", "x")])
             .err()
-            .expect("an unknown setting is refused");
+            .expect("an unknown setting should be refused");
         assert!(
             refused.message.contains("unheard_of"),
             "{}",
