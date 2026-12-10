@@ -4,7 +4,7 @@
 
 /// An order of one currency, an id and at least one line, each a sku and
 /// a positive quantity.
-pub const ORDER: &str = r#"<?xml version="1.0"?>
+pub(crate) const ORDER: &str = r#"<?xml version="1.0"?>
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
            targetNamespace="urn:example:order" elementFormDefault="qualified">
   <xs:element name="order">

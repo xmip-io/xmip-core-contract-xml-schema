@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 pub const XS: &str = "http://www.w3.org/2001/XMLSchema";
 
 /// One bound schema.
+#[derive(Debug)]
 pub struct Schema {
     target_namespace: Option<String>,
     pub(crate) elements: BTreeMap<String, Element>,
@@ -28,6 +29,7 @@ pub struct Schema {
 }
 
 /// An element declaration.
+#[derive(Debug)]
 pub struct Element {
     pub name: String,
     pub kind: Kind,
@@ -37,6 +39,7 @@ pub struct Element {
 }
 
 /// What an element holds.
+#[derive(Debug)]
 pub enum Kind {
     Any,
     Builtin(String),
@@ -44,17 +47,20 @@ pub enum Kind {
     Inline(Box<ComplexType>),
 }
 
+#[derive(Debug)]
 pub struct ComplexType {
     pub attributes: Vec<Attribute>,
     pub content: Content,
 }
 
+#[derive(Debug)]
 pub struct Attribute {
     pub name: String,
     pub required: bool,
     pub builtin: String,
 }
 
+#[derive(Debug)]
 pub enum Content {
     Empty,
     Simple(String),
@@ -128,8 +134,8 @@ impl Schema {
         Ok(Element {
             name,
             kind,
-            min: occurs(node, "minOccurs").unwrap_or(Some(1)).unwrap_or(1),
-            max: occurs(node, "maxOccurs").unwrap_or(Some(1)),
+            min: occurs(node, "minOccurs").unwrap_or(1),
+            max: occurs(node, "maxOccurs"),
         })
     }
 
@@ -219,12 +225,13 @@ fn required(node: Node<'_>, attribute: &str) -> Result<String, ContractError> {
         .ok_or_else(|| refuse(format!("xs:{} without {attribute}", node.local())))
 }
 
-/// `Ok(None)` is unbounded; `Err` when the attribute is present but unreadable.
-fn occurs(node: Node<'_>, attribute: &str) -> Result<Option<u32>, ()> {
+/// `None` is unbounded; an occurrence left out, or one that is not a number,
+/// is one.
+fn occurs(node: Node<'_>, attribute: &str) -> Option<u32> {
     match node.attribute(attribute) {
-        None => Ok(Some(1)),
-        Some("unbounded") => Ok(None),
-        Some(text) => text.parse().map(Some).map_err(|_| ()),
+        Some("unbounded") => None,
+        Some(text) => Some(text.parse().unwrap_or(1)),
+        None => Some(1),
     }
 }
 
@@ -232,7 +239,8 @@ fn simple_base(node: Node<'_>) -> String {
     node.children()
         .find(|n| is_xs(*n, "restriction"))
         .and_then(|r| r.attribute("base"))
-        .map_or_else(|| "string".to_string(), |b| local_name(b).to_string())
+        .map_or("string", local_name)
+        .to_string()
 }
 
 pub(crate) fn local_name(qualified: &str) -> &str {
@@ -303,7 +311,7 @@ mod tests {
     <xs:group ref="g"/>
   </xs:sequence></xs:complexType></xs:element>
 </xs:schema>"#;
-        let error = Schema::parse(text).err().expect("refused");
+        let error = Schema::parse(text).expect_err("xs:group should be refused");
         assert!(error.message.contains("xs:group"), "{}", error.message);
     }
 
@@ -313,7 +321,7 @@ mod tests {
   <xs:element name="n" type="Count"/>
   <xs:simpleType name="Count"><xs:restriction base="xs:positiveInteger"/></xs:simpleType>
 </xs:schema>"#;
-        let schema = Schema::parse(text).expect("parses");
+        let schema = Schema::parse(text).expect("a named simple type should parse");
         match &schema.elements["n"].kind {
             Kind::Builtin(base) => assert_eq!(base, "positiveInteger"),
             _ => panic!("expected a built-in"),
