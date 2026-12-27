@@ -131,11 +131,17 @@ impl Schema {
                 }
             }
         };
+        let min = occurs(node, "minOccurs")?;
+        let max = if node.attribute("maxOccurs").map(str::trim) == Some("unbounded") {
+            None
+        } else {
+            Some(occurs(node, "maxOccurs")?)
+        };
         Ok(Element {
             name,
             kind,
-            min: occurs(node, "minOccurs").unwrap_or(1),
-            max: occurs(node, "maxOccurs"),
+            min,
+            max,
         })
     }
 
@@ -225,14 +231,19 @@ fn required(node: Node<'_>, attribute: &str) -> Result<String, ContractError> {
         .ok_or_else(|| refuse(format!("xs:{} without {attribute}", node.local())))
 }
 
-/// `None` is unbounded; an occurrence left out, or one that is not a number,
-/// is one.
-fn occurs(node: Node<'_>, attribute: &str) -> Option<u32> {
-    match node.attribute(attribute) {
-        Some("unbounded") => None,
-        Some(text) => Some(text.parse().unwrap_or(1)),
-        None => Some(1),
-    }
+/// How often `node` occurs by `attribute`: once where it is left out. One
+/// that is not a number refuses the schema, naming the attribute and its
+/// text; until 2026-12-27 it was taken as one (open problem 570).
+fn occurs(node: Node<'_>, attribute: &str) -> Result<u32, ContractError> {
+    let Some(text) = node.attribute(attribute) else {
+        return Ok(1);
+    };
+    text.trim().parse().map_err(|_not_a_number| {
+        let name = node.attribute("name").unwrap_or_default();
+        refuse(format!(
+            "{attribute}=\"{text}\" on the element {name} is not a number of occurrences"
+        ))
+    })
 }
 
 fn simple_base(node: Node<'_>) -> String {
@@ -332,5 +343,23 @@ mod tests {
     fn a_document_that_is_not_a_schema_is_refused() {
         assert!(Schema::parse("<order/>").is_err());
         assert!(Schema::parse("<broken").is_err());
+    }
+
+    #[test]
+    fn an_occurrence_that_is_no_number_refuses_the_schema() {
+        for attribute in ["minOccurs", "maxOccurs"] {
+            for said in ["two", "-1", "", "1.5", "99999999999"] {
+                let text = format!(
+                    r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:element name="a"><xs:complexType><xs:sequence>
+    <xs:element name="line" type="xs:string" {attribute}="{said}"/>
+  </xs:sequence></xs:complexType></xs:element>
+</xs:schema>"#
+                );
+                let error = Schema::parse(&text).expect_err("no number of occurrences");
+                assert!(error.message.contains(attribute), "{}", error.message);
+                assert!(error.message.contains("line"), "{}", error.message);
+            }
+        }
     }
 }
