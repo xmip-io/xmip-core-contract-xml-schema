@@ -4,6 +4,8 @@
 //! `content`, `occurs`, `value` — and its `path` is where, XPath-style:
 //! `/order/line[2]/qty`, `/order/@currency`.
 
+use std::cmp::Ordering;
+
 use crate::schema::{ComplexType, Content, Element, Kind, Schema};
 use codec::civil;
 use codec::xml::tree::Node;
@@ -258,12 +260,19 @@ fn value(builtin: &str, text: &str, place: &Place<'_>, out: &mut Vec<ValidationI
     let text = text.trim();
     let held = match builtin {
         "boolean" => matches!(text, "true" | "false" | "1" | "0"),
-        "integer" | "int" | "long" | "short" | "byte" => text.parse::<i64>().is_ok(),
-        "unsignedLong" | "unsignedInt" | "unsignedShort" | "unsignedByte"
-        | "nonNegativeInteger" => text.parse::<u64>().is_ok(),
-        "positiveInteger" => text.parse::<u64>().is_ok_and(|n| n > 0),
-        "negativeInteger" => text.parse::<i64>().is_ok_and(|n| n < 0),
-        "nonPositiveInteger" => text.parse::<i64>().is_ok_and(|n| n <= 0),
+        "long" => whole::<i64>(text),
+        "int" => whole::<i32>(text),
+        "short" => whole::<i16>(text),
+        "byte" => whole::<i8>(text),
+        "unsignedLong" => whole::<u64>(text),
+        "unsignedInt" => whole::<u32>(text),
+        "unsignedShort" => whole::<u16>(text),
+        "unsignedByte" => whole::<u8>(text),
+        "integer" => sign(text).is_some(),
+        "nonNegativeInteger" => sign(text).is_some_and(Ordering::is_ge),
+        "positiveInteger" => sign(text).is_some_and(Ordering::is_gt),
+        "negativeInteger" => sign(text).is_some_and(Ordering::is_lt),
+        "nonPositiveInteger" => sign(text).is_some_and(Ordering::is_le),
         "decimal" => text.parse::<f64>().is_ok() && !text.eq_ignore_ascii_case("nan"),
         "double" | "float" => text.parse::<f64>().is_ok() || matches!(text, "INF" | "-INF" | "NaN"),
         "date" => text
@@ -282,6 +291,29 @@ fn value(builtin: &str, text: &str, place: &Place<'_>, out: &mut Vec<ValidationI
             place.xpath(),
         ));
     }
+}
+
+/// Whether `text` is a whole number `T` holds, the type its name in XML
+/// Schema bounds it to. Read wider first: `-0` is an unsigned zero there.
+fn whole<T: TryFrom<i128>>(text: &str) -> bool {
+    text.parse::<i128>().is_ok_and(|n| T::try_from(n).is_ok())
+}
+
+/// How the whole number `text` writes, of any length, compares with zero:
+/// XML Schema bounds `xs:integer` and the four named by their sign to no
+/// size. `None` where it is no whole number.
+fn sign(text: &str) -> Option<Ordering> {
+    let digits = text.trim_prefix(['+', '-']);
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    Some(if digits.bytes().all(|byte| byte == b'0') {
+        Ordering::Equal
+    } else if text.starts_with('-') {
+        Ordering::Less
+    } else {
+        Ordering::Greater
+    })
 }
 
 /// A time zone, or none: what may follow an XML Schema date or time.
@@ -367,6 +399,59 @@ mod tests {
         value("positiveInteger", "0", &at, &mut out);
         value("boolean", "yes", &at, &mut out);
         assert_eq!(out.len(), 3);
+    }
+
+    #[test]
+    fn a_whole_number_is_held_to_its_type_s_range() {
+        let held = |builtin: &str, text: &str| {
+            let mut out = Vec::new();
+            value(builtin, text, &Place::Root, &mut out);
+            out.is_empty()
+        };
+        for (builtin, least, most, under, over) in [
+            ("byte", "-128", "127", "-129", "300"),
+            ("short", "-32768", "32767", "-32769", "32768"),
+            (
+                "int",
+                "-2147483648",
+                "2147483647",
+                "-2147483649",
+                "2147483648",
+            ),
+            (
+                "long",
+                "-9223372036854775808",
+                "+9223372036854775807",
+                "-9223372036854775809",
+                "9223372036854775808",
+            ),
+            ("unsignedByte", "-0", "255", "-1", "256"),
+            ("unsignedShort", "0", "65535", "-1", "65536"),
+            ("unsignedInt", "0", "4294967295", "-1", "4294967296"),
+            (
+                "unsignedLong",
+                "0",
+                "18446744073709551615",
+                "-1",
+                "18446744073709551616",
+            ),
+        ] {
+            assert!(held(builtin, least) && held(builtin, most), "{builtin}");
+            assert!(!held(builtin, under) && !held(builtin, over), "{builtin}");
+        }
+        let long = "9".repeat(60);
+        let below = format!("-{long}");
+        for (builtin, takes) in [
+            ("integer", [true, true, true]),
+            ("nonNegativeInteger", [false, true, true]),
+            ("positiveInteger", [false, false, true]),
+            ("negativeInteger", [true, false, false]),
+            ("nonPositiveInteger", [true, true, false]),
+        ] {
+            let judged = [below.as_str(), "-00", long.as_str()].map(|text| held(builtin, text));
+            assert_eq!(judged, takes, "{builtin}");
+            assert!(!held(builtin, "") && !held(builtin, "-") && !held(builtin, "1.0"));
+        }
     }
 
     #[test]

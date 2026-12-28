@@ -19,7 +19,10 @@ happened and what refused it.
 refused when bound, by name, so the operator learns at configuration time. The
 XPath of a departure is spelled only when one is raised, and `xs:date`,
 `xs:time` and `xs:dateTime` are read by the estate's one calendar,
-`codec::civil`, each field in its range.
+`codec::civil`, each field in its range. A whole number is held to its type's
+range: `xs:byte` to 8 bits, `xs:short` to 16, `xs:int` to 32, `xs:long` to
+64, the unsigned ones alike, and `xs:integer` and those named by their sign
+to no size.
 
 ## The declaration
 
