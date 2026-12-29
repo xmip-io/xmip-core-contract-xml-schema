@@ -8,11 +8,10 @@
 //! Stream validated against that schema. An unbound contract is the first claim
 //! alone.
 //!
-//! The schema language is the XML Schema subset that [`schema`] documents:
-//! element declarations, `sequence`, `all` and `choice` content, occurrence
-//! bounds, attributes and the built-in simple types. Nothing outside it is
-//! silently accepted — a schema that uses more is refused when it is bound, so
-//! an operator learns at configuration time, not from a Stream that passed.
+//! The schema language is XML Schema 1.1 whole, and 1.0 ([`schema`]). A schema
+//! that is none, or that refers to what is nowhere, is refused when it is
+//! bound, so an operator learns at configuration time, not from a Stream that
+//! passed.
 //!
 //! **Built with its `declaration` feature alone** the crate is
 //! [`declaration`].
@@ -21,12 +20,10 @@
 pub mod declaration;
 
 #[cfg(feature = "default")]
-pub mod check;
-#[cfg(feature = "default")]
 pub mod schema;
 
 #[cfg(feature = "default")]
-use codec::xml::tree::{Document, Refused};
+use codec::xml::tree::Refused;
 #[cfg(feature = "default")]
 use contract::{
     Contract, ContractDescriptor, ContractError, ContractFactory, ContractId, ValidationIssue,
@@ -58,18 +55,21 @@ impl XmlSchema {
         }
     }
 
-    /// Well-formedness and conformance to the XML Schema document `text`.
+    /// Well-formedness and conformance to the XML Schema document `text`,
+    /// which stands alone: it names no other schema.
     ///
     /// # Errors
-    /// The schema must be well-formed, rooted at `xs:schema`, and within the
-    /// subset [`schema`] documents.
+    /// The document is no schema that binds ([`Schema::parse`]).
     pub fn with_schema(text: &str) -> Result<Self, ContractError> {
-        let schema = Schema::parse(text)?;
+        Schema::parse(text, None).map(Self::bound)
+    }
+
+    fn bound(schema: Schema) -> Self {
         let name = schema.target_namespace().unwrap_or("bound");
-        Ok(Self {
+        Self {
             descriptor: descriptor(format!("xml-schema:{name}")),
             schema: Some(schema),
-        })
+        }
     }
 
     /// Whether a schema is bound.
@@ -111,7 +111,7 @@ impl Contract for XmlSchema {
     /// Bare, the Stream is held well-formed a piece at a time and nothing
     /// of it is kept (`codec::xml::well_formed`), so it holds in bounded
     /// memory however large the Stream (open problem 50, 2026-12-02); bound,
-    /// the document is read whole into the tree the schema's checks walk.
+    /// the document is read whole into the model the schema is held over.
     fn validate(&self, stream: &Stream) -> Result<ValidationResult, ContractError> {
         let Some(schema) = &self.schema else {
             return well_formed(stream);
@@ -120,17 +120,13 @@ impl Contract for XmlSchema {
             Ok(text) => text,
             Err(error) => return Ok(malformed(format!("not UTF-8 text: {error}"), None)),
         };
-        let document = match Document::parse(text) {
-            Ok(document) => document,
-            Err(error) => {
-                let (line, column) = codec::place::line_and_column(text, error.at);
-                return Ok(not_well_formed(&error, line, column));
+        Ok(match schema.check(text)? {
+            Ok(departures) => ValidationResult::of(departures),
+            Err(refused) => {
+                let (line, column) = codec::place::line_and_column(text, refused.at);
+                not_well_formed(&refused, line, column)
             }
-        };
-        Ok(ValidationResult::of(check::check(
-            schema,
-            document.root_element(),
-        )))
+        })
     }
 }
 
@@ -186,10 +182,12 @@ impl ContractFactory for XmlSchemaFactory {
         if reference.trim().is_empty() {
             return Ok(Box::new(XmlSchema::new()));
         }
-        let text = std::fs::read_to_string(reference).map_err(|error| ContractError {
+        let place = std::path::Path::new(reference);
+        let text = codec::xml::file(place).map_err(|error| ContractError {
             message: format!("cannot read schema {reference}: {error}"),
         })?;
-        Ok(Box::new(XmlSchema::with_schema(&text)?))
+        let schema = Schema::parse(&text, Some(place))?;
+        Ok(Box::new(XmlSchema::bound(schema)))
     }
 }
 
@@ -267,7 +265,7 @@ mod tests {
     #[test]
     fn bound_contract_names_every_departure_with_its_path() {
         let bound = XmlSchema::with_schema(ORDER).expect("the order schema should bind");
-        let text = r"<order><id>A1</id><line><sku>X</sku><qty>0</qty></line><extra/></order>";
+        let text = r#"<order xmlns="urn:example:order"><id>A1</id><line><sku>X</sku><qty>0</qty></line><extra/></order>"#;
         let held = bound
             .validate(&stream(text, None))
             .expect("a Stream in memory should be judged");
@@ -278,9 +276,13 @@ mod tests {
             .map(|i| (i.code.to_string(), i.path.clone().unwrap_or_default()))
             .collect();
         let has = |code: &str, path: &str| seen.iter().any(|(c, p)| c == code && p == path);
-        assert!(has("attribute", "/order/@currency"), "{seen:?}");
-        assert!(has("value", "/order/line[1]/qty"), "{seen:?}");
-        assert!(has("content", "/order/extra"), "{seen:?}");
+        assert!(has("cvc-complex-type.4", "/order"), "{seen:?}");
+        assert!(has("cvc-datatype-valid", "/order/line/qty"), "{seen:?}");
+        assert!(has("cvc-complex-type.2.4", "/order/extra"), "{seen:?}");
+        let elsewhere = bound
+            .validate(&stream("<order currency='SEK'/>", None))
+            .expect("a Stream in memory should be judged");
+        assert!(!elsewhere.valid, "an order of no namespace is another's");
     }
 
     #[test]
@@ -320,6 +322,21 @@ mod tests {
             .load(file.to_str().expect("the test's folder should be UTF-8"))
             .expect("the schema file should bind");
         assert_eq!(bound.descriptor().id.0, "xml-schema:urn:example:order");
+        let wide = format!(
+            "\u{feff}{}",
+            ORDER.replacen("?>", " encoding=\"UTF-16\"?>", 1)
+        );
+        std::fs::write(&file, codec::utf16::encode(&wide)).expect("it should be written");
+        let bound = factory
+            .load(file.to_str().expect("the test's folder should be UTF-8"))
+            .expect("a schema in UTF-16 should bind");
+        assert_eq!(bound.descriptor().id.0, "xml-schema:urn:example:order");
+        let wrong = dir.join("wrong.xsd");
+        std::fs::write(&wrong, b"<a>\xff</a>").expect("it should be written");
+        assert!(
+            factory.load(wrong.to_str().expect("UTF-8")).is_err(),
+            "not its encoding"
+        );
         let missing = dir.join("missing.xsd");
         assert!(
             factory

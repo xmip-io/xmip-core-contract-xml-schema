@@ -19,16 +19,16 @@ contract = { workspace = true, optional = true }
 xcore = { workspace = true }
 stream = { workspace = true, optional = true }
 
-# The estate's one XML reader (`codec::xml::tree`): well-formedness is a
-# genuine parse — entities, nesting, namespaces — not a tag-balancing scan, and
-# the schema is itself an XML document read through the same reader. And
-# xs:date, xs:time and xs:dateTime are read by the estate's one calendar.
-codec = { workspace = true, optional = true }
+# The estate's one XML reader (`codec::xml`): well-formedness is a genuine
+# parse — entities, nesting, namespaces — not a tag-balancing scan.
+codec = { workspace = true, optional = true, features = ["model"] }
+# XML Schema 1.1, from the fork the root's Cargo.toml names.
+xml_engine = { workspace = true, optional = true, features = ["xsd"] }
 
 [features]
 # The code and its declaration: the contract guide,
 # module/core/capability/contract/doc/adding-a-contract.md.
-default = ["declaration", "dep:contract", "dep:stream", "dep:codec"]
+default = ["declaration", "dep:contract", "dep:stream", "dep:codec", "dep:xml_engine"]
 # The declaration alone.
 declaration = []
 

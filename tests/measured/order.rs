@@ -6,7 +6,7 @@
 /// a positive quantity.
 pub(crate) const ORDER: &str = r#"<?xml version="1.0"?>
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
-           targetNamespace="urn:example:order" elementFormDefault="qualified">
+           xmlns="urn:example:order" targetNamespace="urn:example:order" elementFormDefault="qualified">
   <xs:element name="order">
     <xs:complexType>
       <xs:sequence>

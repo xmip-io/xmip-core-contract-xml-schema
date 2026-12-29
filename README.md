@@ -9,20 +9,21 @@ the line and column. Bare, with no schema bound, the Stream is held
 well-formed a piece at a time as it is read, never whole
 (`codec::xml::well_formed`, refusing what the tree refuses in the same
 words), so it holds in bounded memory whatever its size; bound, the document
-is read whole into the tree (`codec::xml::tree`), which the schema's checks
-walk (open problem 50).
+passes the same reader and is then read whole into the model the schema is
+held over (open problem 50).
 **Conformance once a schema is bound**: every Stream is validated against
 that schema, and each departure is reported with the XPath of where it
-happened and what refused it.
+happened, coded by the rule of the standard it breaks,
+`cvc-complex-type.2.4` say; a hundred of one document at most.
 
-`src/schema.rs` lists the XML Schema subset supported. A schema outside it is
-refused when bound, by name, so the operator learns at configuration time. The
-XPath of a departure is spelled only when one is raised, and `xs:date`,
-`xs:time` and `xs:dateTime` are read by the estate's one calendar,
-`codec::civil`, each field in its range. A whole number is held to its type's
-range: `xs:byte` to 8 bits, `xs:short` to 16, `xs:int` to 32, `xs:long` to
-64, the unsigned ones alike, and `xs:integer` and those named by their sign
-to no size.
+The language is XML Schema 1.1 whole, and 1.0, by the estate's XML engine
+(ADR-0042, amendment 2026-12-29). A schema that is none, or that refers to a
+component that is nowhere, is refused when bound, by name, so the operator
+learns at configuration time. What a schema includes, imports, redefines or
+overrides is read from the files its `schemaLocation`s name, relative to its
+own, and never over a network (ADR-0045); a document's own
+`xsi:schemaLocation` is not followed, because which schema a Party's document
+is held to is the Location's to say.
 
 ## The declaration
 
