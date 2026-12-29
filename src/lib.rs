@@ -91,7 +91,7 @@ fn descriptor(id: String) -> ContractDescriptor {
     ContractDescriptor {
         id: ContractId(id),
         version: "1".to_string(),
-        representation: "application/xml".to_string(),
+        representation: codec::mime::XML.to_string(),
     }
 }
 
@@ -289,7 +289,7 @@ mod tests {
     fn identifies_by_media_type_or_first_byte() {
         let bare = XmlSchema::new();
         assert!(
-            bare.identify(&stream("x", Some("text/xml")))
+            bare.identify(&stream("x", Some(codec::mime::TEXT_XML)))
                 .expect("a Stream in memory should be looked at")
         );
         assert!(
@@ -302,7 +302,7 @@ mod tests {
         );
         assert!(
             !bare
-                .identify(&stream("a,b", Some("text/csv")))
+                .identify(&stream("a,b", Some(codec::mime::CSV)))
                 .expect("a Stream in memory should be looked at")
         );
     }
