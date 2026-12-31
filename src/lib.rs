@@ -32,7 +32,7 @@ use contract::{
 #[cfg(feature = "default")]
 use schema::Schema;
 #[cfg(feature = "default")]
-use stream::Stream;
+use stream::XmipStream;
 #[cfg(feature = "default")]
 use xcore::settings::Settings;
 
@@ -101,7 +101,7 @@ impl Contract for XmlSchema {
         &self.descriptor
     }
 
-    fn identify(&self, stream: &Stream) -> Result<bool, ContractError> {
+    fn identify(&self, stream: &XmipStream) -> Result<bool, ContractError> {
         contract::media::holds_xml(stream)
     }
 
@@ -109,7 +109,7 @@ impl Contract for XmlSchema {
     /// of it is kept (`codec::xml::well_formed`), so it holds in bounded
     /// memory however large the Stream (open problem 50, 2026-12-02); bound,
     /// the document is read whole into the model the schema is held over.
-    fn validate(&self, stream: &Stream) -> Result<ValidationResult, ContractError> {
+    fn validate(&self, stream: &XmipStream) -> Result<ValidationResult, ContractError> {
         let Some(schema) = &self.schema else {
             return well_formed(stream);
         };
@@ -134,7 +134,7 @@ const PIECE: usize = 64 * 1024;
 /// `stream` held well-formed a piece at a time and never whole; where it is
 /// not, its one issue, placed by reading it again up to where it stopped.
 #[cfg(feature = "default")]
-fn well_formed(stream: &Stream) -> Result<ValidationResult, ContractError> {
+fn well_formed(stream: &XmipStream) -> Result<ValidationResult, ContractError> {
     let unread = contract::unread;
     let reading = std::io::BufReader::with_capacity(PIECE, stream.reader().map_err(unread)?);
     let Err(refused) = codec::xml::well_formed(reading).map_err(unread)? else {
