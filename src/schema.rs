@@ -14,9 +14,8 @@
 use std::path::Path;
 
 use codec::xml::model;
-use codec::xml::tree::Refused;
 use contract::{ContractError, ValidationIssue};
-use xml_engine::{ParseOptions, ValidationOptions};
+use xml_engine::{Document, ParseOptions, ValidationOptions};
 
 /// The most departures named of one document.
 const NAMED: usize = 100;
@@ -58,30 +57,23 @@ impl Schema {
         self.target_namespace.as_deref()
     }
 
-    /// Every departure of the document `text` from this schema, a hundred at
-    /// most: coded by the rule of the standard it breaks,
-    /// `cvc-complex-type.2.4` say, at the path of the element. The inner
-    /// error where the text is not a document.
+    /// Every departure of `document`, parsed of `text`, from this schema, a
+    /// hundred at most: coded by the rule of the standard it breaks,
+    /// `cvc-complex-type.2.4` say, at the path of the element.
     ///
     /// # Errors
     /// The document could not be judged: it takes more work than a document
     /// of its length has a claim to.
     pub fn check(
         &self,
+        document: &Document,
         text: &str,
-    ) -> Result<Result<Vec<ValidationIssue>, Refused>, ContractError> {
-        let document = match model::sent(text) {
-            Ok(document) => document,
-            Err(refused) => return Ok(Err(refused)),
-        };
+    ) -> Result<Vec<ValidationIssue>, ContractError> {
         let options = ValidationOptions::default()
             .max_violations(NAMED)
             .max_steps(model::steps(text, 1_000));
-        let judged = self
-            .compiled
-            .assess(&document, &options)
-            .map_err(unjudged)?;
-        Ok(Ok(judged
+        let judged = self.compiled.assess(document, &options).map_err(unjudged)?;
+        Ok(judged
             .violations()
             .iter()
             .map(|departure| {
@@ -91,7 +83,7 @@ impl Schema {
                     departure.path.clone(),
                 )
             })
-            .collect()))
+            .collect())
     }
 }
 
@@ -119,9 +111,11 @@ mod tests {
 
     fn departures(schema: &Schema, document: &str) -> Vec<(String, String)> {
         schema
-            .check(document)
+            .check(
+                &model::sent(document).expect("the document should be well-formed"),
+                document,
+            )
             .expect("the document should be judged")
-            .expect("the document should be well-formed")
             .into_iter()
             .map(|issue| (issue.code.to_string(), issue.path.unwrap_or_default()))
             .collect()

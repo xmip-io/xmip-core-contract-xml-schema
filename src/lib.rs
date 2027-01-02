@@ -23,6 +23,8 @@ pub mod declaration;
 pub mod schema;
 
 #[cfg(feature = "default")]
+use codec::xml::model;
+#[cfg(feature = "default")]
 use codec::xml::tree::Refused;
 #[cfg(feature = "default")]
 use contract::{
@@ -108,7 +110,9 @@ impl Contract for XmlSchema {
     /// Bare, the Stream is held well-formed a piece at a time and nothing
     /// of it is kept (`codec::xml::well_formed`), so it holds in bounded
     /// memory however large the Stream (open problem 50, 2026-12-02); bound,
-    /// the document is read whole into the model the schema is held over.
+    /// the document is read whole into the model the schema is held over,
+    /// once with the paths and the stylesheets that read it
+    /// (`BaseStream::form`).
     fn validate(&self, stream: &BaseStream) -> Result<ValidationResult, ContractError> {
         let Some(schema) = &self.schema else {
             return well_formed(stream);
@@ -117,8 +121,8 @@ impl Contract for XmlSchema {
             Ok(text) => text,
             Err(error) => return Ok(malformed(format!("not UTF-8 text: {error}"), None)),
         };
-        Ok(match schema.check(text)? {
-            Ok(departures) => ValidationResult::of(departures),
+        Ok(match stream.form(|_| model::sent(text)) {
+            Ok(document) => ValidationResult::of(schema.check(&document, text)?),
             Err(refused) => {
                 let (line, column) = codec::place::line_and_column(text, refused.at);
                 not_well_formed(&refused, line, column)
